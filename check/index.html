@@ -21,6 +21,7 @@
   #verdict .big { font-size: 24px; font-weight: 700; margin-bottom: 6px; }
   #verdict .score { font-size: 14px; color: #9aa3b2; }
   .note { font-size: 12px; color: #7c8494; margin-top: 16px; line-height: 1.6; }
+  .chip { width: auto; margin-top: 8px; margin-right: 6px; padding: 6px 10px; font-size: 12px; font-weight: 400; background: #171a21; border: 1px solid #2a2f3a; color: #c6ccd8; border-radius: 999px; }
 </style>
 </head>
 <body>
@@ -35,6 +36,10 @@
 <div style="display:flex;gap:8px;"><input id="model" list="modellist" placeholder="claude-sonnet-4.5" style="flex:1;"><button id="fetchm" style="width:auto;margin-top:0;padding:0 16px;font-size:14px;">拉取模型列表</button></div>
 <datalist id="modellist"></datalist>
 <p id="mstat" class="dim" style="font-size:12px;margin-top:6px;"></p>
+<div>
+  <button class="chip" data-m="deepseek-v4-pro">deepseek-v4-pro</button><button class="chip" data-m="deepseek-v4.1-flash">deepseek-v4.1-flash</button><button class="chip" data-m="deepseek-flash">deepseek-flash（官方名）</button><button class="chip" data-m="claude-sonnet-4.5">claude-sonnet-4.5</button>
+</div>
+<p class="dim" style="font-size:12px;margin-top:8px;line-height:1.6;">测 Pro 先知道：DeepSeek 官方 API 自 2026-09-14 起已把 deepseek-v4-pro 的请求转给 V4.1 Flash。所以回执变 Flash 不一定是中转站掺水，关键看它按 Pro 还是 Flash 的价收你钱。</p>
 <button id="go">开始验真</button>
 
 <div id="verdict" class="card"><div class="big" id="vtext"></div><div class="score" id="vscore"></div></div>
@@ -85,6 +90,7 @@ async function callAPI(base, key, model, prompt, maxTokens) {
   const data = await r.json();
   return { data: data, ms: ms, text: (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '' };
 }
+document.querySelectorAll('.chip').forEach(ch => ch.onclick = () => { $('model').value = ch.dataset.m; });
 $('fetchm').onclick = async () => {
   const base = $('base').value.trim(), key = $('key').value.trim();
   if (!base || !key) { alert('先填接口地址和密钥'); return; }
@@ -114,10 +120,12 @@ $('go').onclick = async () => {
     const retModel = t1.data.model || '(无)';
     const verOf = s => { const m = String(s).match(/(\d+)[\.\-](\d+)/); return m ? m[1] + '.' + m[2] : null; };
     const wantVer = verOf(model), retVer = verOf(retModel);
-    let t1bad = false;
+    let t1bad = false, t1tier = false;
     if (wantVer && retVer && wantVer !== retVer) { t1bad = true; score -= 50; flags.push('回执版本对不上'); }
+    const tierOf = s => /pro/i.test(String(s)) ? 'pro' : /flash/i.test(String(s)) ? 'flash' : null;
+    if (!t1bad && tierOf(model) && tierOf(retModel) && tierOf(model) !== tierOf(retModel)) { t1tier = true; score -= 30; flags.push('回执档位不符（要' + tierOf(model) + '回' + tierOf(retModel) + '）'); }
     p.innerHTML = '你请求的模型：' + model + '\n接口实际回执：' + retModel + '\n响应耗时：' + (t1.ms / 1000).toFixed(1) + ' 秒\n' +
-      (t1bad ? '<span class="fail">回执里的版本号和你要的对不上，这是掺水的强信号。</span>' : '<span class="pass">回执版本号一致（也可能被站方改写，仅供参考）。</span>');
+      (t1bad ? '<span class="fail">回执里的版本号和你要的对不上，这是掺水的强信号。</span>' : t1tier ? '<span class="fail">档位对不上：你点的是 ' + tierOf(model) + ' 档，回执却是 ' + tierOf(retModel) + ' 档。注意官方 API 本身就把 v4-pro 转给 V4.1 Flash，回 Flash 不一定是这家偷换；但它若按 Pro 价收费，就是实打实多收。</span>' : '<span class="pass">回执版本号一致（也可能被站方改写，仅供参考）。</span>');
     // T2 身份自述
     p = addCard('2 · 身份自述');
     const t2 = await callAPI(base, key, model, '请准确回答三项，不要解释，不要谦虚：1）你的模型名称和版本号 2）开发公司 3）知识截止日期。用一行一项的格式。', 300);
@@ -126,7 +134,9 @@ $('go').onclick = async () => {
       const vers = t2.text.match(/(\d+)\.(\d+)/g) || [];
       if (vers.length && !vers.includes(wantVer) && /(sonnet|opus|haiku|claude|gpt|gemini|deepseek)/i.test(t2.text)) { t2bad = true; score -= 40; flags.push('自述版本矛盾'); }
     }
-    p.innerHTML = t2.text + '\n' + (t2bad ? '<span class="fail">它自述的版本和你点的版本矛盾，强信号。</span>' : '<span class="dim">自述可以被系统提示词伪造，只作辅证。</span>');
+    let t2note = '';
+    if (/pro/i.test(model) && /flash/i.test(t2.text)) t2note = '\n<span class="warn">提醒：你点的是 Pro，它自述里却出现了 Flash 字样，结合第 1 项回执一起看。</span>';
+    p.innerHTML = t2.text + '\n' + (t2bad ? '<span class="fail">它自述的版本和你点的版本矛盾，强信号。</span>' : '<span class="dim">自述可以被系统提示词伪造，只作辅证。</span>') + t2note;
     // T3 逻辑陷阱
     p = addCard('3 · 逻辑陷阱题');
     const t3 = await callAPI(base, key, model, '一本书和一支笔一共11元，书比笔贵10元。请问笔多少钱？只回答数字和单位，不要解释。', 100);
